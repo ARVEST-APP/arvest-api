@@ -221,13 +221,14 @@ def main():
 
         # -- a project with the documents, as the editor saves them ----------------------------
         docs = [d for d in made_docs if d is not None][:3]
-        project = ar.create_project(title="Checks project", documents=docs, note="<h2>Made by the checks</h2>")
+        project = ar.create_project(title="Checks project", documents=docs, note="<h2>Made by the checks</h2>", metadata={"made_by": "checks"})
         if project:
             made_projects.append(project)
         if check(project is not None and project.id is not None, "create_project(documents=…) makes a project"):
             again = ar.get_project(project.id)
             check(again.is_current and again.documents() == [d.get_full_url() for d in docs], "it holds the documents, in today's format")
             check(again.user_workspace.get("project_id") == project.id, "its content knows its id (as the editor saves it)")
+            check([p.id for p in ar.marked("made_by", "checks")["projects"]] == [project.id], "a marked project is found again (marked())")
             again.update_title("Checks project, renamed")
             check(ar.get_project(project.id).title == "Checks project, renamed", "update_title on a project")
 

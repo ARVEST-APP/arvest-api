@@ -315,9 +315,18 @@ class Arvest:
         return self._finish(self._made(before, name), None, None, folder, data, mark)
 
     def marked(self, key: str, value) -> dict:
-        """What carries `key: value` in its metadata (see `mark`): `{"documents": [...], "media": [...]}`, read from the lists."""
+        """What carries `key: value` in its metadata (see `mark`): `{"documents", "media", "projects"}`, read from the lists."""
+        def meta(x):
+            m = x if isinstance(x, dict) else None
+            if isinstance(x, str):
+                try:
+                    m = json.loads(x)
+                except ValueError:
+                    m = None
+            return m if isinstance(m, dict) else {}
         return {"documents": [d for d in self.get_documents() or [] if d._meta.get(key) == value],
-                "media": [m for m in self.get_medias() or [] if m._meta.get(key) == value]}
+                "media": [m for m in self.get_medias() or [] if m._meta.get(key) == value],
+                "projects": [p for p in self.get_projects() or [] if meta(p.metadata).get(key) == value]}
 
     def add_manifest(self, **kwargs) -> Manifest:
         """
