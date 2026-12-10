@@ -80,6 +80,17 @@ def make_server(port=9339):
                 if vid not in ("vid480", "sound1", "private1", "busy1"):
                     return self.send(404, json.dumps({"error": "not found"}), "application/json")
                 return self.send(200, json.dumps(video(vid)), "application/json")
+            if parts[0] == "iiif" and p.endswith(".json"):   # a library's IIIF manifest
+                name = parts[-1][:-5]
+                m = {"@context": "http://iiif.io/api/presentation/3/context.json", "id": f"{origin}{p}", "type": "Manifest",
+                     "label": {"en": [f"Library manuscript {name}"]},
+                     "metadata": [{"label": {"en": ["Lieux"]}, "value": {"en": ["Paris; Lyon"]}}],
+                     "items": [{"id": f"{origin}/iiif/{name}/canvas/1", "type": "Canvas", "width": 160, "height": 90,
+                                "items": [{"id": f"{origin}/iiif/{name}/page/1", "type": "AnnotationPage", "items": [
+                                    {"id": f"{origin}/iiif/{name}/anno/1", "type": "Annotation", "motivation": "painting",
+                                     "target": f"{origin}/iiif/{name}/canvas/1",
+                                     "body": {"id": f"{origin}/img/{name}.jpg", "type": "Image", "format": "image/jpeg", "width": 160, "height": 90}}]}]}]}
+                return self.send(200, json.dumps(m), "application/json")
             if p.endswith(".jpg"):
                 import cv2
                 import numpy as np

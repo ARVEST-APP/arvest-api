@@ -177,6 +177,16 @@ def main():
                 made_docs.append(cp)
             check(cp is not None and len(cp.annotations()) == 3 and cp.get_content()["id"] == cp.get_full_url(), "copy(): a document of your own, with its annotations")
 
+        # -- a library's manifest, linked --------------------------------------------------------
+        lib = ar.link_document(f"{pt.origin}/iiif/ms1.json", folder="Checks/Library", data={"pages": 1})
+        if lib:
+            made_docs.append(lib)
+        if check(lib is not None, "link_document: a library's manifest becomes a document"):
+            check(lib.title == "Library manuscript ms1", "its title is the manifest's own", lib.title)
+            check(lib.folder == "Checks/Library" and lib.data == {"pages": 1}, "in its folder, with its data")
+            check(not lib.editable and lib.update_content(lib.get_content()) is None, "a linked document is not changed (it stays the library's)")
+            check(lib.set_data({"pages": 2}) and ar.get_manifest(lib.id).data == {"pages": 2}, "but its data can be (Arvest keeps them)")
+
         # -- the old names still work --------------------------------------------------------
         legacy = ar.add_manifest(path=os.path.join(tmp, "legacy.json")) if False else None
         path = os.path.join(tmp, "legacy.json")
