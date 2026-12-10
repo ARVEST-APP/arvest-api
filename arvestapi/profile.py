@@ -19,8 +19,8 @@ class Profile:
 
         debug_print_response_body(response_body, self)
 
-        self.id = response_body["id"]
-        self.mail = response_body["mail"]
-        self.name = response_body["name"]
-        self.is_admin = response_body["_isAdmin"]
-        self.preferred_language = response_body["preferredLanguage"]
+        self.id = response_body.get("id")
+        self.mail = response_body.get("mail")
+        self.name = response_body.get("name")
+        self.is_admin = response_body.get("_isAdmin")
+        self.preferred_language = response_body.get("preferredLanguage")

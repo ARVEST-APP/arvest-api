@@ -1,16 +1,50 @@
-from .utils import debug_print_response_body
-from .user_workspace import UserWorkspace, Annotation
-import requests
-from typing import List
+"""An Arvest project: one or more workspaces, each a canvas of documents, notes, links and annotations.
+
+Projects saved by today's Arvest (`arvestVersion` 2) keep their content in `userWorkspace`:
+`{name, description, workspaces: [{id, name, date, items, edges, annotations, groups, drawings…}],
+current_workspace, documents}`. A document on a workspace is an item of type "iiif_manifest" with
+its manifest's address (`manifest_url`). Older projects (Mirador workspaces) are read as before.
+"""
+
 import os
+import time
+import uuid
 import urllib.parse
+from typing import List
+
+from .connection import session, answer, clip, TIMEOUT
+from .utils import debug_print_response_body
+from .user_workspace import Annotation
+
+__all__ = ["Project", "new_workspace", "document_item", "note_item"]
+
+
+def new_workspace(name="Main workspace", date=None):
+    """An empty workspace, as the editor saves one."""
+    return {"id": str(uuid.uuid4()), "name": name, "date": date or time.strftime("%Y-%m-%d"),
+            "workspace_mode": "edit", "world_translate_x": 0, "world_translate_y": 0, "world_zoom": 1,
+            "snap_to_grid": False, "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "items": [], "edges": [], "annotations": [], "groups": [], "drawings": []}
+
+
+def document_item(x, y, w, h, manifest_url):
+    """A document placed on a workspace (the editor fits it in its box when it opens)."""
+    return {"uuid": str(uuid.uuid4()), "x": round(x), "y": round(y), "z": 0, "width": round(w), "height": round(h),
+            "rotation": 0, "selected": False, "item_type": "iiif_manifest", "manifest_url": manifest_url,
+            "current_canvas": 0, "embed_controller": False, "adapt_on_resize": True, "translate_on_init": False}
+
+
+def note_item(x, y, html, width=600, font_size=20):
+    """A note (its text in HTML), sized to its text when the editor first shows it."""
+    return {"uuid": str(uuid.uuid4()), "x": round(x), "y": round(y), "z": 10, "width": width, "height": 200,
+            "rotation": 0, "selected": False, "item_type": "comment", "comment_content": html,
+            "background_col": "rgb(255, 255, 255)", "font_size": font_size, "opacity": 1, "fit_content": True}
+
 
 class Project:
     def __init__(self, **kwargs) -> None:
         """Represents an Arvest project."""
-        
         self.debug = kwargs.get("debug", False)
-        
         self.arvest_version = kwargs.get("arvest_version", None)
         self.id = kwargs.get("id", None)
         self.title = kwargs.get("title", None)
@@ -23,171 +57,157 @@ class Project:
         self.snapshot_hash = kwargs.get("snapshot_hash", None)
         self.locked_by_user_id = kwargs.get("locked_by_user_id", None)
         self.locked_at = kwargs.get("locked_at", None)
+        self.rights = kwargs.get("rights", None)
         self._arvest_instance = kwargs.get("arvest_instance", None)
 
         if "response_body" in kwargs:
             self._parse_response_body(kwargs.get("response_body"))
 
-    def _parse_response_body(self, response_body : dict) -> None:
-        """Update the project properties with a request response."""
+    def __repr__(self):
+        return f"<Project {self.id} {self.title!r}>"
 
+    def _parse_response_body(self, response_body: dict) -> None:
         debug_print_response_body(response_body, self)
-
-        self.id = response_body["project"]["id"]
-        self.arvest_version = response_body["project"]["arvestVersion"]
-        self.title = response_body["project"]["title"]
-        self.description = response_body["project"]["description"]
-        self.thumbnail_url = response_body["project"]["thumbnailUrl"]
-        self.owner_id = response_body["project"]["ownerId"]
-        # self.user_workspace = UserWorkspace(response_body = response_body["project"]["userWorkspace"])
-        self.user_workspace = response_body["project"]["userWorkspace"]
-        self.metadata = response_body["project"]["metadata"]
-        self.created_at = response_body["project"]["created_at"]
-        self.snapshot_hash = response_body["project"]["snapShotHash"]
-        self.locked_by_user_id = response_body["project"]["lockedByUserId"]
-        self.locked_at = response_body["project"]["lockedAt"]
+        p = response_body.get("project", response_body)
+        self.id = p.get("id")
+        self.arvest_version = p.get("arvestVersion")
+        self.title = p.get("title")
+        self.description = p.get("description")
+        self.thumbnail_url = p.get("thumbnailUrl")
+        self.owner_id = p.get("ownerId")
+        self.user_workspace = p.get("userWorkspace")
+        self.metadata = p.get("metadata")
+        self.created_at = p.get("created_at")
+        self.snapshot_hash = p.get("snapShotHash")
+        self.locked_by_user_id = p.get("lockedByUserId")
+        self.locked_at = p.get("lockedAt")
+        self.rights = response_body.get("rights", self.rights)
 
     def to_dict(self) -> dict:
-        return {
-            "project" : {
-                "arvestVersion" : self.arvest_version,
-                "id" : self.id,
-                "title" : self.title,
-                "description" : self.description,
-                "thumbnailUrl" : self.thumbnail_url,
-                "ownerId" : self.owner_id,
-                "userWorkspace" : self.user_workspace,
-                "metadata" : self.metadata,
-                "created_at" : self.created_at,
-                "snapShotHash" : self.snapshot_hash,
-                "lockedByUserId" : self.locked_by_user_id,
-                "lockedAt" : self.locked_at
-            },
-            "group" : self._arvest_instance._personal_group.to_dict()
-        }
+        return {"project": {
+            "arvestVersion": self.arvest_version, "id": self.id, "title": self.title, "description": self.description,
+            "thumbnailUrl": self.thumbnail_url, "ownerId": self.owner_id, "userWorkspace": self.user_workspace,
+            "metadata": self.metadata, "created_at": self.created_at, "snapShotHash": self.snapshot_hash,
+            "lockedByUserId": self.locked_by_user_id, "lockedAt": self.locked_at}}
+
+    # ------------------------------------------------------------------ reading
+
+    @property
+    def is_current(self) -> bool:
+        """Saved by today's Arvest (its workspaces can be read here)."""
+        return (self.arvest_version or 0) >= 2 and isinstance(self.user_workspace, dict) and "workspaces" in self.user_workspace
+
+    def workspaces(self) -> list:
+        """Its workspaces (dicts: id, name, date, items, edges, annotations…)."""
+        if not self.is_current:
+            return []
+        return list(self.user_workspace.get("workspaces") or [])
+
+    def documents(self, workspace=None) -> list:
+        """The addresses of the documents on its workspaces (or one, by index or name), each once."""
+        out = []
+        for n, ws in enumerate(self.workspaces()):
+            if workspace is not None and workspace not in (n, ws.get("name"), ws.get("id")):
+                continue
+            for item in ws.get("items") or []:
+                url = item.get("manifest_url") if item.get("item_type") == "iiif_manifest" else None
+                if url and url not in out:
+                    out.append(url)
+        return out
+
+    def workspace_annotations(self, workspace=None) -> list:
+        """The annotations kept by its workspaces (not those inside documents), as written."""
+        out = []
+        for n, ws in enumerate(self.workspaces()):
+            if workspace is None or workspace in (n, ws.get("name"), ws.get("id")):
+                out += [a for a in ws.get("annotations") or [] if isinstance(a, dict)]
+        return out
+
+    def view_url(self) -> str:
+        """The project in Arvest's editor."""
+        viewer = self._arvest_instance._servers["viewer"] if self._arvest_instance else "https://workspace.arvest.app/playground"
+        return f"{viewer}/workspace-editor?project={self.id}"
+
+    # ------------------------------------------------------------------ changing
+
+    def _update(self, **fields) -> bool:
+        payload = {"id": self.id, "arvestVersion": self.arvest_version or 2, **fields}
+        r = session.patch(f"{self._arvest_instance._arvest_prefix}/link-group-project/updateProject",
+                          headers=self._arvest_instance._auth_header, json={"project": payload}, timeout=TIMEOUT)
+        return answer(r, f"update the project {self.title!r}") is not None
 
     def _update_distant_from_self(self) -> None:
-        """Update the object on the server from current python object."""
+        self._update(title=self.title, description=self.description, thumbnailUrl=self.thumbnail_url, userWorkspace=self.user_workspace)
 
-        # TODO Add updated at parsing to this!
+    def update_title(self, new_title: str) -> None:
+        self.title = clip(new_title, "title")[:100]
+        if isinstance(self.user_workspace, dict) and "name" in self.user_workspace:
+            self.user_workspace["name"] = self.title
+        self._update(title=self.title, userWorkspace=self.user_workspace)
 
-        if self._arvest_instance != None:
-                
-            url = f"{self._arvest_instance._arvest_prefix}/link-group-project/updateProject"
-            payload = self.to_dict()
+    def update_description(self, new_description: str) -> None:
+        self.description = clip(new_description, "description")
+        self._update(description=self.description)
 
-            response = requests.patch(url, headers = self._arvest_instance._auth_header, json = payload)
-
-            if response.status_code == 200:
-                pass
-            else:
-                print("Unable to update manifest.")
-                print(f"Status code: {response.status_code}. Response: {response.json()}")
-                return None
-        else:
-            print("Unable to update Manifest as there is no known Arvest instance context.")
-
-    def update_title(self, new_title : str) -> None:
-        """Update the title of the Manifest object."""
-        self.title = new_title
-        self._update_distant_from_self()
-
-    def update_description(self, new_description : str) -> None:
-        """Update the desciption of the Media object."""
-        self.description = new_description
-        self._update_distant_from_self()
-
-    def update_thumbnail_url(self, new_thumbnail : str) -> None:
-        """Update the thumbnail url of the Manifest object."""
+    def update_thumbnail_url(self, new_thumbnail: str) -> None:
         self.thumbnail_url = new_thumbnail
-        self._update_distant_from_self()
+        self._update(thumbnailUrl=new_thumbnail)
 
-    def update_workspace(self, new_workspace : str) -> None:
-        """Update the workspace of the Manifest object."""
+    def update_workspace(self, new_workspace) -> None:
+        """Saves its content (`userWorkspace`)."""
         self.arvest_version = 2
         self.user_workspace = new_workspace
-        self._update_distant_from_self()
+        self._update(userWorkspace=new_workspace)
 
-    def remove(self):
-        url = f"{self._arvest_instance._arvest_prefix}/link-group-project/delete/project/{self.id}"  
-        response = requests.delete(url, headers = self._arvest_instance._auth_header)
+    def remove(self) -> bool:
+        r = session.delete(f"{self._arvest_instance._arvest_prefix}/link-group-project/delete/project/{self.id}",
+                           headers=self._arvest_instance._auth_header, timeout=TIMEOUT)
+        return answer(r, f"delete the project {self.title!r}") is not None
 
-        if response.status_code == 200:
-            pass
-        else:
-            print("Unable to delete manifest.")
-            return None
-        
     def get_metadata(self):
-        """Return the project's metadata."""
-
-        url = f"{self._arvest_instance._arvest_prefix}/metadata/project/{self.id}"
-        response = requests.get(url, headers = self._arvest_instance._auth_header)
-
-        if response.status_code == 200:
-            if len(response.json()) > 0:
-                return response.json()[0]["metadata"]
-            else:
-                return self._arvest_instance.get_metadata_formats()[0].to_setter_dict()["metadata"]
-            
-            #return Profile(response_body = response.json(), debug = self.debug)
-        else:
-            print("Unable to get project metadata.")
+        r = session.get(f"{self._arvest_instance._arvest_prefix}/metadata/project/{self.id}", headers=self._arvest_instance._auth_header, timeout=TIMEOUT)
+        rows = answer(r, "read the project's metadata")
+        if rows is None:
             return None
-        
-    def update_metadata(self, fields : dict = {}, **kwargs):
-        """Update the project's metadata."""
+        if rows:
+            return rows[0].get("metadata") or {}
+        formats = self._arvest_instance.get_metadata_formats() or []
+        return formats[0].to_setter_dict()["metadata"] if formats else {}
 
-        metadata_format = kwargs.get("metadata_format", self._arvest_instance.get_metadata_formats()[0])
-        setter_dict = metadata_format.to_setter_dict(fields)
-        setter_dict["objectId"] = self.id
-        setter_dict["objectTypes"] = "project"
-
-        url = f"{self._arvest_instance._arvest_prefix}/metadata"
-        response = requests.post(url, json = setter_dict, headers = self._arvest_instance._auth_header)
-        
-        if response.status_code == 201:
-            pass
-        else:
-            print("Unable to update metadata.")
+    def update_metadata(self, fields: dict = None, **kwargs):
+        fmt = kwargs.get("metadata_format") or next(iter(self._arvest_instance.get_metadata_formats() or []), None)
+        if fmt is None:
+            print("You have no metadata format in Arvest.")
             return None
-        
+        setter = fmt.to_setter_dict(fields or {})
+        setter["objectId"], setter["objectTypes"] = self.id, "project"
+        r = session.post(f"{self._arvest_instance._arvest_prefix}/metadata", json=setter, headers=self._arvest_instance._auth_header, timeout=TIMEOUT)
+        return answer(r, "update the project's metadata")
+
+    # ------------------------------------------------------------------ older projects (Mirador)
+
     def get_annotations(self) -> List[Annotation]:
-        """Return a list of all Annotations for all canvases for all of the manifests in the projects catalog."""
-
-        manifest_list = []
-        for item in self.user_workspace.catalog:
-            manifest_list.append(item["manifestId"])
-
+        """
+        A project's annotations. Today's projects: those of its workspaces (as written). Older
+        (Mirador) projects: those Arvest kept for each page of its documents.
+        """
+        if self.is_current:
+            return self.workspace_annotations()
+        ws = self.user_workspace or {}
+        catalog = ws.get("catalog", []) if isinstance(ws, dict) else []
+        manifests = ws.get("manifests", {}) if isinstance(ws, dict) else {}
         canvas_list = []
-        for manifest_id in manifest_list:
-            man = self.user_workspace.manifests[manifest_id]["json"]
-            api_ver = 3 
-            if "@context" in man:
-                if man["@context"] != None:
-                    if "2" in man["@context"]:
-                        api_ver = 2
-            elif "context" in man:
-                if man["context"] != None:
-                    if "2" in man["context"]:
-                        api_ver = 2
-            
-            if api_ver == 3:
-                for item in man["items"]:
-                    canvas_list.append(item["id"])
+        for item in catalog:
+            man = (manifests.get(item.get("manifestId")) or {}).get("json") or {}
+            ctx = str(man.get("@context") or man.get("context") or "")
+            if "presentation/2" in ctx:
+                canvas_list += [c["@id"] for c in man.get("sequences", [{}])[0].get("canvases", [])]
             else:
-                for item in man["sequences"][0]["canvases"]:
-                    canvas_list.append(item["@id"])
-
-        annotation_list = []
+                canvas_list += [c["id"] for c in man.get("items", [])]
+        out = []
         for canvas_id in canvas_list:
-            canvas_id_sanitized = os.path.join(canvas_id, "annotationPage")
-            canvas_id_sanitized = urllib.parse.quote(canvas_id_sanitized, safe='')
-            url = f"{self._arvest_instance._arvest_prefix}/annotation-page/{canvas_id_sanitized}/{self.id}"  
-            response = requests.get(url, headers = self._arvest_instance._auth_header)
-            if response.status_code == 200:
-                if response.json() != []:
-                    for item in response.json()[0]['content']['items']:
-                        annotation_list.append(Annotation(response_body = item))
-            
-        return annotation_list
+            page = urllib.parse.quote(os.path.join(canvas_id, "annotationPage"), safe="")
+            r = session.get(f"{self._arvest_instance._arvest_prefix}/annotation-page/{page}/{self.id}", headers=self._arvest_instance._auth_header, timeout=TIMEOUT)
+            if r.status_code == 200 and r.json():
+                out += [Annotation(response_body=i) for i in r.json()[0]["content"]["items"]]
+        return out

@@ -32,10 +32,10 @@ class Group:
 
         debug_print_response_body(response_body, self)
 
-        self.id = response_body["id"]
-        self.title = response_body["title"]
-        self.owner_id = response_body["ownerId"]
-        self.thumbnail_url = response_body["thumbnailUrl"]
-        self.description = response_body["description"]
-        self.type = response_body["type"]
-        self.created_at = response_body["created_at"]
+        self.id = response_body.get("id")
+        self.title = response_body.get("title")
+        self.owner_id = response_body.get("ownerId")
+        self.thumbnail_url = response_body.get("thumbnailUrl")
+        self.description = response_body.get("description")
+        self.type = response_body.get("type")
+        self.created_at = response_body.get("created_at")

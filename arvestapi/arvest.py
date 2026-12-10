@@ -1,354 +1,378 @@
-import requests
+import os
+import json
+import mimetypes
+import collections
+from datetime import datetime
+
+from .connection import session, servers, answer, fail, clip, TIMEOUT, UPLOAD_TIMEOUT
 from .profile import Profile
 from .group import Group
-from .project import Project
+from .project import Project, new_workspace, document_item, note_item
 from .media import Media
 from .manifest import Manifest
 from .metadata_format import MetadataFormat
-import os
-import mimetypes
-import json
-from datetime import datetime
+from . import iiif
+
 
 class Arvest:
-    def __init__(self, email : str, password : str, **kwargs) -> None:
+    def __init__(self, email: str = None, password: str = None, **kwargs) -> None:
         """
-        The Arvest class is your main point of entry. Use it to create an instance of your Arvest account.
+        Your Arvest account: the main point of entry.
+
+        ## kwargs
+        - server (str): "live" (arvest.app, the default) or "local" (an Arvest run on this computer);
+          the environment can choose too (ARVEST_SERVER, or each address: ARVEST_API,
+          ARVEST_RESOURCES, ARVEST_VIEWER).
+        - arvest_prefix, resource_prefix, viewer_prefix (str): other addresses for the API, the
+          files Arvest keeps, the page that shows a document.
+        - access_token (str): a token you already have, instead of the email and password.
+        - debug (bool): prints Arvest's answers.
         """
-        
         self.debug = kwargs.get("debug", False)
         self.email = email
         self.password = password
+        self._servers = servers(kwargs.get("server"), api=kwargs.get("arvest_prefix"),
+                                resource=kwargs.get("resource_prefix"), viewer=kwargs.get("viewer_prefix"))
+        self._arvest_prefix = self._servers["api"]
         self.access_token = kwargs.get("access_token", None)
-        self._arvest_prefix = kwargs.get("arvest_prefix", "https://api.arvest.app")
         self._auth_header = None
 
-        if self.access_token == None:
+        if self.access_token is None:
             self.access_token = self._get_access_token()
-            if self.access_token != None:
-                self._auth_header = {"Authorization" : f"Bearer {self.access_token}"}
+        if self.access_token is not None:
+            self._auth_header = {"Authorization": f"Bearer {self.access_token}"}
 
-        self.profile = self._get_profile()
+        self.profile = self._get_profile() if self._auth_header else None
         self._personal_group = self._get_personal_group()
 
-    def _get_access_token(self) -> None:
-        """Connect to the Arvest account and get the user's access token."""
+    def __repr__(self):
+        who = self.profile.name if self.profile else "not connected"
+        return f"<Arvest {who} on {self._arvest_prefix}>"
 
-        url = f"{self._arvest_prefix}/auth/login"
-        body = {"mail" : self.email, "password" : self.password}
+    @property
+    def connected(self) -> bool:
+        return self.profile is not None
 
-        response = requests.post(url, json = body)
-        
-        if response.status_code == 200:
-            return response.json()["access_token"]
-        else:
-            print("Unable to connect to Arvest and collect access token. Please check your login credentials.")
+    # ------------------------------------------------------------------ the account
+
+    def _get_access_token(self):
+        """Logs in and returns the access token, or None."""
+        if not self.email or not self.password:
+            print("Give your Arvest email and password (or an access_token).")
             return None
+        r = session.post(f"{self._arvest_prefix}/auth/login", json={"mail": self.email, "password": self.password}, timeout=TIMEOUT)
+        if r.status_code in (200, 201):
+            return r.json().get("access_token")
+        if r.status_code == 401:
+            print("Arvest did not accept this email and password. Check them (and that the account's email was confirmed).")
+        else:
+            fail(r, "connect to Arvest")
+        return None
 
     def _get_profile(self) -> Profile:
-        """Return the user profile info."""
+        body = answer(session.get(f"{self._arvest_prefix}/auth/profile", headers=self._auth_header, timeout=TIMEOUT), "read your profile")
+        return Profile(response_body=body, debug=self.debug) if body else None
 
-        url = f"{self._arvest_prefix}/auth/profile"
-        response = requests.get(url, headers = self._auth_header)
-
-        if response.status_code == 200:
-            return Profile(response_body = response.json(), debug = self.debug)
-        else:
-            print("Unable to get user profile.")
-            return None
-        
     def _get_personal_group(self) -> Group:
-        """Return the user's personal group."""
-        
-        if self.profile != None:
-            url = f"{self._arvest_prefix}/link-user-group/user-personal-group/{str(self.profile.id)}"
-            
-            response = requests.get(url, headers = self._auth_header)
-            
-            if response.status_code == 200:
-                return Group(response_body = response.json(), debug = self.debug)
-            else:
-                print("Unable to get user personal group.")
-                return None
-        else:
-            print("Unable to get personal user group because the user profile was not found.")
+        if self.profile is None:
             return None
-        
-    def get_projects(self, **kwargs) -> list[Project]:
-        """
-        Return a list of the user's projects.
-        
-        ## kwargs
-        - group_id (int) : the id of the group's projects (by default, the user's personal group)
-        """
+        body = answer(session.get(f"{self._arvest_prefix}/link-user-group/user-personal-group/{self.profile.id}",
+                                  headers=self._auth_header, timeout=TIMEOUT), "read your personal group")
+        return Group(response_body=body, debug=self.debug) if body else None
 
-        if self._personal_group != None:
-            url = f"{self._arvest_prefix}/link-group-project/{str(kwargs.get('group_id', self._personal_group.id))}"
-            response = requests.get(url, headers = self._auth_header)
-            if response.status_code == 200:
-                ret = []
-                for item in response.json():
-                    ret.append(Project(response_body = item, debug = self.debug, arvest_instance = self))
-                return ret
-            else:
-                print("Unable to get projects.")
-                return None
-        else:
-            print("Unable to get projects because unable to find personal user group.")
+    def _get(self, path, what):
+        if self._personal_group is None:
+            print(f"Unable to {what}: not connected to Arvest.")
             return None
-        
-    def get_medias(self, **kwargs) -> list[Media]:
-        """
-        Return a list of the user's media.
-        
-        ## kwargs
-        - group_id (int) : the id of the group's projects (by default, the user's personal group)
-        """
+        return answer(session.get(f"{self._arvest_prefix}{path}", headers=self._auth_header, timeout=TIMEOUT), what)
 
-        if self._personal_group != None:
-            url = f"{self._arvest_prefix}/link-media-group/medias"#/{str(kwargs.get('group_id', self._personal_group.id))}"
-            response = requests.get(url, headers = self._auth_header)
-        
-            if response.status_code == 200:
-                ret = []
-                for item in response.json():
-                    ret.append(Media(response_body = item, debug = self.debug, arvest_instance = self))
-                return ret
-            else:
-                print("Unable to get media.")
-                return None
-        else:
-            print("Unable to get media because unable to find personal user group.")
+    # ------------------------------------------------------------------ lists
+
+    def get_projects(self, **kwargs) -> list:
+        """
+        Your projects.
+
+        ## kwargs
+        - group_id (int): a group's projects instead of yours.
+        """
+        group = kwargs.get("group_id", self._personal_group.id if self._personal_group else None)
+        rows = self._get(f"/link-group-project/{group}", "list your projects")
+        return None if rows is None else [Project(response_body=r, debug=self.debug, arvest_instance=self) for r in rows]
+
+    def get_project(self, project_id) -> Project:
+        """One of your projects, by its id."""
+        for p in self.get_projects() or []:
+            if p.id == project_id:
+                return p
+        print(f"No project {project_id} in this account.")
+        return None
+
+    def get_medias(self, **kwargs) -> list:
+        """Your media: the files and addresses your documents are made from."""
+        rows = self._get("/link-media-group/medias", "list your media")
+        return None if rows is None else [Media(response_body=r, debug=self.debug, arvest_instance=self) for r in rows]
+
+    def get_manifests(self, folder: str = None, kind: str = None, **kwargs) -> list:
+        """
+        Your documents (IIIF manifests), as Arvest's Documents page lists them.
+
+        - folder: only those in this folder or its subfolders ("PictorIA", "PictorIA/Plans").
+        - kind: only documents of this kind ("image", "video", "audio", "text", "pdf", "mixed"):
+          each manifest is read to know it (slower).
+        """
+        rows = self._get("/link-manifest-group/manifests", "list your documents")
+        if rows is None:
             return None
-        
-    def get_manifests(self, **kwargs) -> list[Manifest]:
-        """
-        Return a list of the user's manifests.
-        
-        ## kwargs
-        - group_id (int) : the id of the group's projects (by default, the user's personal group)
-        """
+        docs = [Manifest(response_body=r, debug=self.debug, arvest_instance=self) for r in rows]
+        if folder:
+            f = folder.strip("/")
+            docs = [d for d in docs if d.folder == f or d.folder.startswith(f + "/")]
+        if kind:
+            kinds = {kind} if isinstance(kind, str) else set(kind)
+            docs = [d for d in docs if d.kind in kinds]
+        return docs
 
-        if self._personal_group != None:
-            url = f"{self._arvest_prefix}/link-manifest-group/manifests"#group/{str(kwargs.get('group_id', self._personal_group.id))}"
-            response = requests.get(url, headers = self._auth_header)
+    #: Arvest calls them documents.
+    get_documents = get_manifests
 
-            if response.status_code == 200:
-                ret = []
-                for item in response.json():
-                    ret.append(Manifest(response_body = item, debug = self.debug, arvest_instance = self))
-                return ret
-            else:
-                print("Unable to get manifests.")
-                return None
-        else:
-            print("Unable to get manifests because unable to find personal user group.")
-            return None
-        
-    def create_project(self, **kwargs) -> Project:
-        """
-        Create a new arvest project.
-        
-        ## kwargs
-        - title (str) : project title
-        - user_workspace (dict) : mirador workspace
-        - metadata (dict) : ad hoc metadata
-        - owner_id (int) : the group owner of the project (by default, the user's personal group)
-        """
+    def get_manifest(self, manifest_id) -> Manifest:
+        """One of your documents, by its id."""
+        for d in self.get_manifests() or []:
+            if d.id == manifest_id:
+                return d
+        print(f"No document {manifest_id} in this account.")
+        return None
 
-        if self._personal_group != None:
-            url = f"{self._arvest_prefix}/link-group-project/project"
-            
-            body = {
-                "title" : kwargs.get("title", ""),
-                "userWorkspace" : kwargs.get("user_workspace", None),
-                "ownerId" : kwargs.get("owner_id", self.profile.id),
-                "metadata" : kwargs.get("metadata", {})
-            }
-            response = requests.post(url, json = body, headers = self._auth_header)
-            
-            if response.status_code == 201:
-                return Project(response_body = response.json(), debug = self.debug, arvest_instance = self)
-            else:
-                print("Unable to create project.")
-                return None
+    def get_latest_manifest(self) -> Manifest:
+        """Your most recently made document."""
+        docs = self.get_manifests() or []
+        return max(docs, key=lambda d: d.id or 0) if docs else None
+
+    def folders(self) -> dict:
+        """Your documents' folders, each with how many documents are right in it: `{"a/b": n}`."""
+        return dict(sorted(collections.Counter(d.folder for d in self.get_manifests() or [] if d.folder).items()))
+
+    # ------------------------------------------------------------------ adding media
+
+    def upload_media(self, path: str) -> Media:
+        """Sends a file from this computer to your media (Arvest keeps it); returns the media."""
+        name = os.path.basename(path)
+        mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        with open(path, "rb") as f:
+            r = session.post(f"{self._arvest_prefix}/link-media-group/media/upload", headers=self._auth_header,
+                             files={"file": (name, f, mime)},
+                             data={"idCreator": str(self.profile.id), "user_group": json.dumps(self._personal_group.to_dict())},
+                             timeout=UPLOAD_TIMEOUT)
+        body = answer(r, f"upload {name}")
+        return Media(response_body=body.get("media", body), debug=self.debug, arvest_instance=self) if body else None
+
+    def link_media(self, url: str) -> Media:
+        """Adds a media by its address (an image, a video on PeerTube or YouTube); Arvest makes its thumbnail."""
+        r = session.post(f"{self._arvest_prefix}/link-media-group/media/link", headers=self._auth_header, timeout=TIMEOUT,
+                         json={"url": url, "idCreator": self.profile.id, "user_group": self._personal_group.to_dict()})
+        body = answer(r, f"link {url}")
+        return Media(response_body=body.get("media", body), debug=self.debug, arvest_instance=self) if body else None
 
     def add_media(self, **kwargs) -> Media:
         """
-        Upload a new media either with a link or path on your local machine.
-        
+        Adds a media: a file of this computer (uploaded) or an address (linked). Arvest's pages
+        show documents, not media: to see it there, use add_document().
+
         ## kwargs
-        - path (str) : url or path on local machine to media.
+        - path (str): a file's path, or an address.
         """
+        path = kwargs.get("path")
+        if path and os.path.isfile(path):
+            return self.upload_media(path)
+        return self.link_media(path)
 
-        if self._personal_group != None:
-            
-            if os.path.isfile(kwargs.get("path", None)):
-                # Local file:
+    # ------------------------------------------------------------------ adding documents
 
-                url = f"{self._arvest_prefix}/link-media-group/media/upload"
+    def _manifest_ids(self):
+        docs = self.get_manifests()
+        return None if docs is None else {d.id for d in docs}
 
-                data = {
-                    "idCreator" : kwargs.get("owner_id", self.profile.id),
-                    "user_group" : kwargs.get("user_group", json.dumps(self._personal_group.to_dict()))
-                }
+    def _made(self, before, title=None):
+        """The document Arvest just made: Arvest does not say which, so it is the new one in the list."""
+        new = [d for d in self.get_manifests() or [] if d.id not in before]
+        if not new:
+            print("Arvest answered, but no new document is in your list.")
+            return None
+        if title and len(new) > 1:
+            named = [d for d in new if d.title == title]
+            new = named or new
+        return max(new, key=lambda d: d.id)
 
-                with open(kwargs.get("path", None), 'rb') as file:
-                    file_name = os.path.basename(kwargs.get("path", None))
-                    content_type, _ = mimetypes.guess_type(kwargs.get("path", None))
-                    files = {
-                        "file": (
-                            file_name, 
-                            file,
-                            content_type)
-                    }
+    def _finish(self, doc, title=None, description=None, folder=None, data=None):
+        if doc is None:
+            return None
+        fields = {}
+        if title and doc.title != clip(title):
+            fields["title"] = title
+        if description:
+            fields["description"] = description
+        meta = doc._meta
+        if folder:
+            meta["folder"] = "/".join(p for p in folder.split("/") if p)
+        if data:
+            meta["dimensions"] = {**meta.get("dimensions", {}), **data}
+        if folder or data:
+            fields["metadata"] = meta
+        if fields:
+            doc.update(**fields)
+        return doc
 
-                    response = requests.post(url, headers = self._auth_header, files = files, data = data)
-            
-            else:
-                # Link file:
+    def add_document(self, path: str, title: str = None, description: str = None, folder: str = None, data: dict = None) -> Manifest:
+        """
+        Adds a document as Arvest's upload does: a file of this computer (image, video, sound) or
+        an address (an image, a PeerTube or YouTube video) becomes a media, and a document is
+        made to show it. Returns the document (a Manifest), in `folder` when given.
+        """
+        media = self.add_media(path=path)
+        if media is None:
+            return None
+        name = title or (os.path.basename(path) if os.path.isfile(path) else path.rstrip("/").split("/")[-1])
+        name = clip(name, "title")
+        kind = "Video" if media.is_video else "Image"
+        before = self._manifest_ids()
+        if before is None:
+            return None
+        thumb = media.get_thumbnail_url() or ""
+        r = session.post(f"{self._arvest_prefix}/link-manifest-group/manifest/creation", headers=self._auth_header, timeout=UPLOAD_TIMEOUT,
+                         json={"idCreator": self.profile.id, "title": name, "manifestThumbnail": thumb,
+                               "manifestMedias": [{"media": [{"title": name, "type": kind, "value": media.get_full_url(), "thumbnailUrl": thumb}]}]})
+        if answer(r, f"make a document of {name}") is None:
+            return None
+        doc = self._made(before, name)
+        if doc is not None and thumb and not doc.thumbnail_url:
+            doc.update(thumbnail_url=thumb)   # Arvest's creation drops the thumbnail it is given
+        return self._finish(doc, None, description, folder, data)
 
-                url = f"{self._arvest_prefix}/link-media-group/media/link"
-                
-                body = {
-                    "url" : kwargs.get("path", None),
-                    "idCreator" : kwargs.get("owner_id", self.profile.id),
-                    "user_group" : kwargs.get("user_group", self._personal_group.to_dict())
-                }
-            
-                response = requests.post(url, json = body, headers = self._auth_header)
-            
-            if response.status_code == 201:
-                return Media(response_body = response.json()["media"], debug = self.debug, arvest_instance = self)
-            else:
-                print("Unable to add media.")
-                print(f"Status code: {response.status_code}. Response: {response.json()}")
-                return None
-            
+    def upload_document(self, manifest, title: str = None, description: str = None, folder: str = None, data: dict = None) -> Manifest:
+        """
+        Adds a IIIF manifest you made (a dict, or the path of its JSON file) as a document: Arvest
+        keeps it and gives it its own address (its ids are rewritten to it). Returns the document.
+        """
+        if isinstance(manifest, (str, os.PathLike)):
+            with open(manifest, encoding="utf-8") as f:
+                content = json.load(f)
+        else:
+            content = manifest
+        label = iiif.label_of(content.get("label"), "document")
+        name = clip(title or label, "title")
+        data_bytes = json.dumps(content, ensure_ascii=False).encode("utf-8")
+        if len(data_bytes) > 5 * 1024 * 1024:
+            print(f"This manifest is {len(data_bytes) / 1e6:.1f} MB: Arvest takes up to 5 MB. Split it, or keep fewer annotations.")
+            return None
+        before = self._manifest_ids()
+        if before is None:
+            return None
+        filename = "".join(c if c.isalnum() or c in " -_." else "-" for c in name)[:80].strip() or "document"
+        r = session.post(f"{self._arvest_prefix}/link-manifest-group/manifest/upload", headers=self._auth_header, timeout=UPLOAD_TIMEOUT,
+                         files={"file": (f"{filename}.json", data_bytes, "application/json")},
+                         data={"idCreator": str(self.profile.id), "user_group": json.dumps(self._personal_group.to_dict())})
+        if answer(r, f"upload the document {name!r}") is None:
+            return None
+        doc = self._made(before)
+        if doc is None:
+            return None
+        doc.update_id(doc.get_full_url())
+        thumbs = content.get("thumbnail") or []
+        if thumbs and isinstance(thumbs[0], dict) and not doc.thumbnail_url:
+            doc.thumbnail_url = thumbs[0].get("id")
+            doc.update(thumbnail_url=doc.thumbnail_url)
+        return self._finish(doc, name, description, folder, data)
+
+    def link_document(self, url: str, title: str = None, folder: str = None, data: dict = None) -> Manifest:
+        """
+        Adds a IIIF manifest published elsewhere (a library's, a museum's) by its address: it stays
+        where it is, and opens in Arvest. Its title is the manifest's label unless you give one.
+        """
+        if title is None:
+            try:
+                title = iiif.label_of(session.get(url, timeout=TIMEOUT).json().get("label"), None)
+            except Exception:
+                title = None
+        name = clip(title or url.rstrip("/").split("/")[-1], "title")
+        before = self._manifest_ids()
+        if before is None:
+            return None
+        r = session.post(f"{self._arvest_prefix}/link-manifest-group/manifest/link", headers=self._auth_header, timeout=TIMEOUT,
+                         json={"url": url, "path": url, "idCreator": self.profile.id, "title": name, "rights": "admin"})
+        if answer(r, f"link {url}") is None:
+            return None
+        return self._finish(self._made(before, name), None, None, folder, data)
+
     def add_manifest(self, **kwargs) -> Manifest:
         """
-        Upload a new IIIF Manifest either with a link or path on your local machine.
-        (use create_manifest for creating using Arvest's tools).
-        
+        Adds a IIIF manifest: a JSON file of this computer (uploaded) or an address (linked).
+
         ## kwargs
-        - path (str) : url or path on local machine to media.
-        - update_id (bool) : default False, set to True to update all ids.
+        - path (str): the file's path or the manifest's address.
+        - title (str): its title (a linked manifest's label by default).
+        - update_id (bool): ignored (an uploaded manifest always gets its own address now).
         """
+        path = kwargs.get("path")
+        if path and os.path.isfile(path):
+            return self.upload_document(path, title=kwargs.get("title"))
+        return self.link_document(path, title=kwargs.get("title"))
 
-        if self._personal_group != None:
-            
-            if os.path.isfile(kwargs.get("path", None)):
-                pass
-                # Local file:
+    # ------------------------------------------------------------------ projects
 
-                url = f"{self._arvest_prefix}/link-manifest-group/manifest/upload"
+    def create_project(self, **kwargs) -> Project:
+        """
+        Makes a project.
 
-                data = {
-                    "idCreator" : kwargs.get("owner_id", self.profile.id)
-                }
-
-                with open(kwargs.get("path", None), 'rb') as file:
-                    file_name = os.path.basename(kwargs.get("path", None))
-                    content_type, _ = mimetypes.guess_type(kwargs.get("path", None))
-                    files = {
-                        "file": (
-                            file_name, 
-                            file,
-                            content_type)
-                    }
-
-                    response = requests.post(url, headers = self._auth_header, files = files, data = data)
-            
-            else:
-                # Link file:
-
-                url = f"{self._arvest_prefix}/link-manifest-group/manifest/link"
-
-                # TODO Could add a get on the manifest here to get title
-                body = {
-                    "url" : kwargs.get("path", None),
-                    "path" : kwargs.get("path", None),
-                    "idCreator" : kwargs.get("owner_id", self.profile.id),
-                    "title" : kwargs.get("title", "Linked manifest"),
-                    "rights" : kwargs.get("rights", "admin")
-                }
-            
-                response = requests.post(url, json = body, headers = self._auth_header)
-            
-            if response.status_code == 201:
-
-                # TODO Hopefully this will be updated in the API, workaround currently:
-                created_manifest = self.get_latest_manifest()
-                # return Manifest(response_body = response.json(), debug = self.debug)
-
-                if kwargs.get("update_id", False):
-                    created_manifest.update_id(created_manifest.get_full_url())
-                    return created_manifest
-                else:
-                    return created_manifest
-            else:
-                print("Unable to add manifest.")
-                return None
-            
-    def get_manifest(self, manifest_id) -> Manifest:
-        """Return a manifest according to id."""
-
-        # TODO, This seems suspicious, cf swagger notice: "get all group tha can access a manifest with his id"
-
-        url = f"{self._arvest_prefix}/link-manifest-group/manifest/{manifest_id}"
-        response = requests.get(url, headers = self._auth_header)
-
-        if response.status_code == 200:
-            return Manifest(response_body = response.json()[0]["manifest"], debug = self.debug, arvest_instance = self)
-        else:
-            print("Unable to get user profile.")
+        ## kwargs
+        - title (str), description (str)
+        - user_workspace (dict): its content (by default, one empty workspace).
+        - metadata (dict)
+        - documents (list of Manifest): lays them out in its workspace, in a grid.
+        """
+        title = clip(kwargs.get("title") or "Untitled project", "title")[:100]
+        workspace = kwargs.get("user_workspace")
+        if workspace is None:
+            ws = new_workspace("Main workspace")
+            docs = kwargs.get("documents") or []
+            columns = kwargs.get("columns") or max(1, min(6, round(len(docs) ** 0.5 + 0.49)))
+            size, gap = kwargs.get("size", 600), 80
+            if kwargs.get("note"):
+                ws["items"].append(note_item(0, -260, kwargs["note"]))
+            for n, d in enumerate(docs):
+                ws["items"].append(document_item((n % columns) * (size + gap), (n // columns) * (size + gap), size, size, d.get_full_url()))
+            workspace = {"name": title, "description": kwargs.get("description") or "", "authors": [], "thumbnail_url": None,
+                         "workspaces": [ws], "current_workspace": 0, "documents": None}
+        r = session.post(f"{self._arvest_prefix}/link-group-project/project", headers=self._auth_header, timeout=TIMEOUT,
+                         json={"arvestVersion": 2, "title": title, "description": clip(kwargs.get("description") or "", "description"),
+                               "thumbnailUrl": kwargs.get("thumbnail_url") or "", "ownerId": kwargs.get("owner_id", self.profile.id),
+                               "userWorkspace": workspace, "metadata": kwargs.get("metadata") or {}})
+        body = answer(r, f"make the project {title!r}")
+        if body is None:
             return None
-    
-    def get_latest_manifest(self) -> Manifest:
-        """Return the most recently created Manifest."""
+        project = Project(response_body=body if "project" in body else {"project": body}, debug=self.debug, arvest_instance=self)
+        if isinstance(project.user_workspace, dict) and project.user_workspace.get("project_id") is None:
+            project.user_workspace["project_id"] = project.id
+            project.update_workspace(project.user_workspace)
+        return project
 
-        return max(
-            self.get_manifests(),
-            key=lambda obj: datetime.strptime(obj.created_at, "%Y-%m-%dT%H:%M:%S.%fZ")
-        )
-    
-    def get_metadata_formats(self) -> list[MetadataFormat]:
-        """Retrieve the user's metadata formats."""
+    # ------------------------------------------------------------------ metadata formats
 
-        url = f"{self._arvest_prefix}/link-metadata-format-group/{self.profile.id}"
-        response = requests.get(url, headers = self._auth_header)
-
-        if response.status_code == 200:
-            ret = []
-            for item in response.json():
-                ret.append(MetadataFormat(response_body = item, debug = self.debug, arvest_instance = self))
-            return ret
-        else:
-            print("Unable to get metadata formats.")
+    def get_metadata_formats(self) -> list:
+        """Your metadata formats (Dublin Core…)."""
+        if self.profile is None:
             return None
-        
+        rows = answer(session.get(f"{self._arvest_prefix}/link-metadata-format-group/{self.profile.id}", headers=self._auth_header, timeout=TIMEOUT),
+                      "read your metadata formats")
+        return None if rows is None else [MetadataFormat(response_body=r, debug=self.debug, arvest_instance=self) for r in rows]
+
     def create_metadata_format(self, title, content) -> MetadataFormat:
-
-        url = f"{self._arvest_prefix}/link-metadata-format-group"
-        body = {
-            "title": title,
-            "metadata": content,
-            "creatorId": self.profile.id
-        }
-    
-        response = requests.post(url, json = body, headers = self._auth_header)
-
-        if response.status_code == 201:
-            mfs = self.get_metadata_formats()
-            for format in mfs:
-                if format.title == title:
-                    return format
-            return None
-        else:
-            mfs = self.get_metadata_formats()
-            for format in mfs:
-                if format.title == title:
-                    print("Unable to create metadata format (exists already).")
-                    return format
-            print("Unable to create metadata format?")
-            return None
+        r = session.post(f"{self._arvest_prefix}/link-metadata-format-group", headers=self._auth_header, timeout=TIMEOUT,
+                         json={"title": title, "metadata": content, "creatorId": self.profile.id})
+        made = r.status_code == 201
+        for fmt in self.get_metadata_formats() or []:
+            if fmt.title == title:
+                if not made:
+                    print("This metadata format exists already.")
+                return fmt
+        fail(r, "make the metadata format")
+        return None

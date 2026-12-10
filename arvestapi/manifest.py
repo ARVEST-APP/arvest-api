@@ -1,265 +1,179 @@
-from .utils import debug_print_response_body
-import requests
+"""A document of an Arvest account: a IIIF manifest, kept by Arvest (uploaded or made there) or
+linked from where it is published."""
+
 import os
+import copy as _copy
+from urllib.parse import quote
 
-class Manifest:
+from .item import ArvestItem
+from .connection import session, answer, TIMEOUT
+from . import iiif, sources
+
+__all__ = ["Manifest"]
+
+
+class Manifest(ArvestItem):
+    """Represents an Arvest document (a IIIF manifest)."""
+
+    type = "manifest"
+
     def __init__(self, **kwargs) -> None:
-        """Represents an Arvest project."""
-        
-        self.debug = kwargs.get("debug", False)
-        self.id = kwargs.get("id", None)
-        self.url = kwargs.get("url", None)
-        self.path = kwargs.get("path", None)
-        self.thumbnail_url = kwargs.get("thumbnail_url", None)
-        self.hash = kwargs.get("hash", None)
-        self.title = kwargs.get("title", None)
-        self.metadata = kwargs.get("metadata", None)
-        self.origin = kwargs.get("origin", None)
-        self.description = kwargs.get("description", None)
-        self.id_creator = kwargs.get("id_creator", None)
-        self.created_at = kwargs.get("created_at", None)
-        self.updated_at = kwargs.get("origin", None)
-        self._arvest_resource_prefix = kwargs.get("arvest_resource_prefix", "https://resource.arvest.app")
-        self._arvest_instance = kwargs.get("arvest_instance", None)
-        self._arvest_workspace_prefix = kwargs.get("arvest_workspace_prefix", "https://workspace.arvest.app")
+        self._content = None
+        super().__init__(**kwargs)
 
-        if "response_body" in kwargs:
-            self._parse_response_body(kwargs.get("response_body"))
+    # ------------------------------------------------------------------ its IIIF document
 
-    def to_dict(self) -> dict:
-        return {
-            "id" : self.id,
-            "url" : self.url,
-            "path" : self.path,
-            "thumbnailUrl" : self.thumbnail_url,
-            "hash" : self.hash,
-            "title" : self.title,
-            "metadata" : self.metadata,
-            "origin" : self.origin,
-            "description" : self.description,
-            "idCreator" : self.id_creator,
-            "created_at" : self.created_at,
-            "updated_at" : self.updated_at
-        }
+    @property
+    def editable(self) -> bool:
+        """Its IIIF document can be changed (kept by Arvest, and the account may edit it)."""
+        return self.origin in ("upload", "create") and self.rights in (None, "admin", "editor")
 
-    def _parse_response_body(self, response_body : dict) -> None:
-        """Update the project properties with a request response."""
-
-        debug_print_response_body(response_body, self)
-
-        self.id = response_body["id"]
-        self.url = response_body["url"]
-        self.path = response_body["path"]
-        self.thumbnail_url = response_body["thumbnailUrl"]
-        self.hash = response_body["hash"]
-        self.title = response_body["title"]
-        self.metadata = response_body["metadata"]
-        self.origin = response_body["origin"]
-        self.description = response_body["description"]
-        self.id_creator = response_body["idCreator"]
-        self.created_at = response_body["created_at"]
-        self.updated_at = response_body["updated_at"]
-
-    def get_full_url(self) -> str:
-        """Get the full url to where a Manifest is stored online."""
-        if self.origin == "upload" or self.origin == "create":
-            return f"{self._arvest_resource_prefix}/{self.hash}/{self.path}"
-        elif self.origin == "link":
-            return self.url
-    
-    def get_content(self) -> dict:
-        """Return the IIIF Manifest content as a python dict."""
-
-        response = requests.get(self.get_full_url())
-
-        if response.status_code == 200:
-            return response.json()
-        else:
-            print(f"Unable to retrieve Manifest content at url \"{self.get_full_url()}\".")
-            return None
-        
-    def update_content(self, content : dict, **kwargs) -> None:
-        """
-        Update the a created or uploaded Manifest's content.
-        
-        kwargs
-        - update_id (bool) : default False, set to True to update all ids.
-        """
-
-        if self.origin == "upload" or self.origin == "create":
-            if self._arvest_instance != None:
-                
-                url = f"{self._arvest_instance._arvest_prefix}/link-manifest-group/manifest/updateJson"
-                payload = {
-                    "json" : content,
-                    "manifestId" : self.id,
-                    "origin" : self.origin,
-                    "path" : self.path,
-                    "hash" : self.hash
-                }
-
-                response = requests.patch(url, headers = self._arvest_instance._auth_header, json = payload)
-
-                if response.status_code == 200:
-                    if kwargs.get("update_id", False):
-                        self.update_id(self.get_full_url())
-                        return self
-                    else:
-                        return self
-                else:
-                    print(f"Status code: {response.status_code}. Response: {response.json()}")
-                    print("Unable to update json data.")
-                    return None
-            else:
-                print("Unable to update Manifest as there is no known Arvest instance context.")
-        elif self.origin == "link":
-            print("Cannot update a linked Manifest.")
-
-    def _update_distant_from_self(self) -> None:
-        """Update the object on the server from current python object."""
-
-        # TODO Add updated at parsing to this!
-
-        if self._arvest_instance != None:
-                
-            url = f"{self._arvest_instance._arvest_prefix}/link-manifest-group/manifest"
-            payload = self.to_dict()
-
-            response = requests.patch(url, headers = self._arvest_instance._auth_header, json = payload)
-
-            if response.status_code == 200:
-                pass
-            else:
-                print("Unable to update manifest.")
-                print(f"Status code: {response.status_code}. Response: {response.json()}")
+    def get_content(self, refresh: bool = False) -> dict:
+        """Its IIIF manifest as a dict (read once, then kept: `refresh=True` reads it again)."""
+        if self._content is None or refresh:
+            url = self.get_full_url()
+            try:
+                r = session.get(url, timeout=TIMEOUT)
+            except Exception as e:  # an unreachable library server
+                print(f"Unable to read the document at {url}: {e}")
                 return None
-        else:
-            print("Unable to update Manifest as there is no known Arvest instance context.")
-    
-    def update_title(self, new_title : str) -> None:
-        """Update the title of the Manifest object."""
-        self.title = new_title
-        self._update_distant_from_self()
+            if r.status_code != 200:
+                print(f"Unable to read the document at {url} (the server answered {r.status_code}).")
+                return None
+            try:
+                self._content = r.json()
+            except ValueError:
+                print(f"The address {url} does not give a IIIF manifest.")
+                return None
+        return self._content
 
-    def update_description(self, new_description : str) -> None:
-        """Update the desciption of the Media object."""
-        self.description = new_description
-        self._update_distant_from_self()
-
-    def update_thumbnail_url(self, new_thumbnail : str) -> None:
-        """Update the thumbnail url of the Manifest object."""
-        self.thumbnail_url = new_thumbnail
-        self._update_distant_from_self()
-
-    def get_preview_url(self) -> str:
-        """Return a url that allows you to consult the Manifest directly in a Mirador winbdow."""
-        if self.origin == "upload" or self.origin == "create":
-            return f"{self._arvest_workspace_prefix}/manifest/{self.hash}/{self.path}"
-        elif self.origin == "link":
-            return f"{self._arvest_workspace_prefix}/manifest/{self.url}"
-
-    def get_metadata(self):
-        """Return the manifest's metadata."""
-
-        url = f"{self._arvest_instance._arvest_prefix}/metadata/manifest/{self.id}"
-        response = requests.get(url, headers = self._arvest_instance._auth_header)
-
-        if response.status_code == 200:
-            if len(response.json()) > 0:
-                return response.json()[0]["metadata"]
-            else:
-                return self._arvest_instance.get_metadata_formats()[0].to_setter_dict()["metadata"]
-            
-            #return Profile(response_body = response.json(), debug = self.debug)
-        else:
-            print("Unable to get manifest metadata.")
+    def update_content(self, content: dict, **kwargs):
+        """
+        Replaces its IIIF manifest (only for a document Arvest keeps: a linked one belongs to its
+        library). `update_id=True` then gives its ids its own address. Returns itself, or None.
+        """
+        if self.origin == "link":
+            print("Cannot change a linked document: it stays as its library publishes it. Make your own copy first (copy()).")
             return None
-        
-    def update_metadata(self, fields : dict = {}, **kwargs):
-        """Update the manifest's metadata."""
-
-        metadata_format = kwargs.get("metadata_format", self._arvest_instance.get_metadata_formats()[0])
-        setter_dict = metadata_format.to_setter_dict(fields)
-        setter_dict["objectId"] = self.id
-        setter_dict["objectTypes"] = "manifest"
-
-        url = f"{self._arvest_instance._arvest_prefix}/metadata"
-        response = requests.post(url, json = setter_dict, headers = self._arvest_instance._auth_header)
-        
-        if response.status_code == 201:
-            pass
-        else:
-            print("Unable to update metadata.")
+        if self._arvest_instance is None:
+            print("Unable to update this document: it belongs to no Arvest connection.")
             return None
-        
+        payload = {"json": content, "manifestId": self.id, "origin": self.origin, "path": self.path, "hash": self.hash}
+        r = session.patch(f"{self._arvest_instance._arvest_prefix}/link-manifest-group/manifest/updateJson",
+                          headers=self._arvest_instance._auth_header, json=payload, timeout=TIMEOUT)
+        if answer(r, f"save the document {self.title!r}") is None:
+            return None
+        self._content = content
+        if kwargs.get("update_id", False):
+            self.update_id(self.get_full_url())
+        return self
+
     def update_id(self, new_id):
         """
-        This will do two things:
-        - Replace the Manifest's id with the new id
-        - Go through all of the items and annotations, and replace the ids and targets 
-        which have the string `"/canvas/"` in them with 
-        `{new_id(removing .json)}/canvas/{the rest of the id}`
-        
-        - new_id (str) : the new url ending with .json for the manifest.
+        Gives the manifest the address `new_id`, and its pages and annotations addresses under it:
+        every id or target with "/canvas/" in it becomes `<new_id without .json>/canvas/…`.
         """
-
-        original_content = self.get_content()
-        original_content["id"] = new_id
-
-        self._update_id_lower(original_content, os.path.splitext(new_id)[0])
-
-        self.update_content(original_content)
-        
-    def _update_id_lower(self, content, new_id_prefix):
-        if "items" in content:
-            for item in content["items"]:
-                
-                if "id" in item:
-                    if "/canvas/" in item["id"]:
-                        previous_id = item["id"]
-                        id_suffix = "/canvas/" + previous_id.split("/canvas/")[1]
-                        new_id = new_id_prefix + id_suffix
-
-                        item["id"] = new_id
-
-                if "target" in item:
-                    if "/canvas/" in item["target"]:
-                        previous_id = item["target"]
-                        id_suffix = "/canvas/" + previous_id.split("/canvas/")[1]
-                        new_id = new_id_prefix + id_suffix
-
-                        item["target"] = new_id
-
-                self._update_id_lower(item, new_id_prefix)
-        
-        if "annotations" in content:
-            if content["annotations"] != None:
-                for item in content["annotations"]:
-                    
-                    if "id" in item:
-                        if "/canvas/" in item["id"]:
-                            previous_id = item["id"]
-                            id_suffix = "/canvas/" + previous_id.split("/canvas/")[1]
-                            new_id = new_id_prefix + id_suffix
-
-                            item["id"] = new_id
-
-                    if "target" in item:
-                        if "/canvas/" in item["target"]:
-                            previous_id = item["target"]
-                            id_suffix = "/canvas/" + previous_id.split("/canvas/")[1]
-                            new_id = new_id_prefix + id_suffix
-
-                            item["target"] = new_id
-
-                    self._update_id_lower(item, new_id_prefix)
-
-    def remove(self):
-        url = f"{self._arvest_instance._arvest_prefix}/link-manifest-group/manifest/{self.id}"  
-        response = requests.delete(url, headers = self._arvest_instance._auth_header)
-
-        if response.status_code == 200:
-            pass
-        else:
-            print("Unable to delete manifest.")
+        content = self.get_content(refresh=True)
+        if content is None:
             return None
+        content["id"] = new_id
+        prefix = os.path.splitext(new_id)[0]
+
+        def moved(value):
+            if isinstance(value, str) and "/canvas/" in value:
+                return prefix + "/canvas/" + value.split("/canvas/", 1)[1]
+            return value
+
+        def walk(node):
+            if isinstance(node, dict):
+                for key in ("id", "target", "source", "partOf"):
+                    if key in node and isinstance(node[key], str):
+                        node[key] = moved(node[key])
+                for key, value in node.items():
+                    if key != "body":   # what a page shows, and links to other documents, stay
+                        walk(value)
+            elif isinstance(node, list):
+                for item in node:
+                    walk(item)
+
+        for key in ("items", "annotations", "structures"):
+            walk(content.get(key))
+        return self.update_content(content)
+
+    # ------------------------------------------------------------------ what it shows
+
+    def pages(self) -> list:
+        """Its pages (canvases)."""
+        return iiif.pages(self.get_content() or {})
+
+    def painted(self, page: int = 0) -> dict:
+        """What a page shows: its media's `id` (address), `type`, `format`, size, duration."""
+        return iiif.painted(self.get_content() or {}, page)
+
+    @property
+    def kind(self) -> str:
+        """"image", "video", "audio", "text", "pdf", "mixed" or "other" (reads the manifest once)."""
+        return iiif.kind_of(self.get_content() or {})
+
+    def media_url(self, page: int = 0) -> str:
+        """The address of what a page shows (for a video uploaded with Arvest: its PeerTube page)."""
+        return self.painted(page).get("id")
+
+    def file_url(self, page: int = 0, max_height=720, token=None) -> str:
+        """The address of the file a page shows (a PeerTube video's file, not its page)."""
+        return sources.file_url(self.media_url(page), max_height=max_height, token=token)
+
+    def download_media(self, page: int = 0, folder="_downloads", name=None, max_height=720, token=None) -> str:
+        """Downloads the file a page shows (once) and returns its path. YouTube videos cannot be downloaded."""
+        url = self.media_url(page)
+        if not url:
+            raise sources.NotDownloadable(f"{self.title!r}: its page {page + 1} shows no media.")
+        return sources.download(url, folder=folder, name=name, max_height=max_height, token=token)
+
+    def annotations(self, page: int = None) -> list:
+        """The annotations kept in the document (on one page, or all)."""
+        return iiif.annotations_of(self.get_content() or {}, page)
+
+    def add_annotations(self, annotations, page: int = 0, save: bool = True):
+        """
+        Adds annotations (made with arvestapi.iiif.annotation) to one of its pages and saves the
+        document. For a linked document, make your own copy first (`copy()`).
+        """
+        content = _copy.deepcopy(self.get_content(refresh=True))
+        if content is None:
+            return None
+        iiif.add_annotations(content, list(annotations), page)
+        return self.update_content(content) if save else content
+
+    def copy(self, title: str = None, content: dict = None, folder: str = None):
+        """A new document of your own with its manifest (or `content`), "… (copy)" by default."""
+        content = _copy.deepcopy(content if content is not None else self.get_content())
+        if content is None:
+            return None
+        made = self._arvest_instance.upload_document(content, title=title or f"{self.title} (copy)", folder=folder)
+        if made is not None and self.thumbnail_url and not made.thumbnail_url:
+            made.update_thumbnail_url(self.thumbnail_url)
+        return made
+
+    def get_thumbnail_url(self) -> str:
+        """Its thumbnail's address (Arvest's, else the manifest's)."""
+        if self.thumbnail_url:
+            return self.thumbnail_url
+        thumbs = (self.get_content() or {}).get("thumbnail") or []
+        return thumbs[0].get("id") if thumbs and isinstance(thumbs[0], dict) else None
+
+    # ------------------------------------------------------------------ viewing
+
+    def view_url(self) -> str:
+        """The page that shows this document alone, open to anyone with the address."""
+        url = self.get_full_url()
+        if not url:
+            return None
+        kept = f"{self._arvest_resource_prefix}/"
+        if url.startswith(kept):
+            return f"{self._arvest_viewer_prefix}/view/{url[len(kept):]}"
+        return f"{self._arvest_viewer_prefix}/view?manifest={quote(url, safe='')}"
+
+    def get_preview_url(self) -> str:
+        """The page that shows this document alone (the old name of view_url)."""
+        return self.view_url()
