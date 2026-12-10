@@ -225,12 +225,13 @@ class Arvest:
         return doc
 
     def add_document(self, path: str, title: str = None, description: str = None, folder: str = None, data: dict = None,
-                     mark: dict = None) -> Manifest:
+                     mark: dict = None, annotations: list = None) -> Manifest:
         """
         Adds a document as Arvest's upload does: a file of this computer (image, video, sound) or
         an address (an image, a PeerTube or YouTube video) becomes a media, and a document is
         made to show it. Returns the document (a Manifest), in `folder` when given. `data`: its
-        Data values; `mark`: keys of your own kept in its metadata, and its media's (see marked()).
+        Data values; `mark`: keys of your own kept in its metadata, and its media's (see marked());
+        `annotations`: made with arvestapi.iiif.annotation, saved on its page.
         """
         media = self.add_media(path=path)
         if media is None:
@@ -252,7 +253,10 @@ class Arvest:
         doc = self._made(before, name)
         if doc is not None and thumb and not doc.thumbnail_url:
             doc.update(thumbnail_url=thumb)   # Arvest's creation drops the thumbnail it is given
-        return self._finish(doc, None, description, folder, data, mark)
+        doc = self._finish(doc, None, description, folder, data, mark)
+        if doc is not None and annotations:
+            doc.add_annotations(annotations)
+        return doc
 
     def upload_document(self, manifest, title: str = None, description: str = None, folder: str = None, data: dict = None,
                         mark: dict = None) -> Manifest:

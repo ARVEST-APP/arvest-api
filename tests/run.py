@@ -97,6 +97,17 @@ def main():
                   "mark: the document and its media are found again from the lists")
             made_media += marked["media"]
 
+        # -- a result image, with its annotations at once ---------------------------------------
+        res = ar.add_document(img, title="Map", folder="Checks/Results", mark={"made_by": "checks"},
+                              annotations=[iiif.annotation("Box", canvas=0, xywh=(10, 20, 30, 40), kind="link", link="https://example.org/m.json")])
+        if res:
+            made_docs.append(res)
+        if check(res is not None, "add_document(annotations=): a result image with its annotations"):
+            page = res.get_content(refresh=True)["items"][0]
+            check((page.get("width"), page.get("height")) == (400, 300), "its page has the image's size (the boxes fall right)", f"{page.get('width')}x{page.get('height')}")
+            check(len(res.annotations()) == 1 and res.annotations()[0]["target"]["source"] == page["id"], "its annotation is on its page")
+            made_media += [m for m in ar.marked("made_by", "checks")["media"] if m.id not in {x.id for x in made_media}]
+
         # -- a PeerTube video, as Arvest makes it when a video is uploaded -------------------
         watch = f"{pt.origin}/w/vid480"
         vdoc = ar.add_document(watch, title="Répétition", folder="Checks/Videos")
