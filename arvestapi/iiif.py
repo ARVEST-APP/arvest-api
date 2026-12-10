@@ -149,6 +149,16 @@ def file_info(path):
     raise ValueError(f"{path}: not an image, a video or a sound")
 
 
+def thumbnail_of(resource):
+    """The address of a manifest's (or a page's) thumbnail: IIIF writes it as a list, Arvest's own manifests as one object."""
+    thumbs = (resource or {}).get("thumbnail") if isinstance(resource, dict) else None
+    if isinstance(thumbs, list):
+        thumbs = thumbs[0] if thumbs else None
+    if isinstance(thumbs, dict):
+        return thumbs.get("id") or thumbs.get("@id")
+    return thumbs if isinstance(thumbs, str) and thumbs else None
+
+
 def new_manifest(label, media_url, info, thumbnail=None, metadata=None, summary=None):
     """
     A one-page manifest showing the media at `media_url`. `info`: its `type`, `format`, `width`,

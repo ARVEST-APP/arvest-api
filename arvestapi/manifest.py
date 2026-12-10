@@ -159,8 +159,7 @@ class Manifest(ArvestItem):
         """Its thumbnail's address (Arvest's, else the manifest's)."""
         if self.thumbnail_url:
             return self.thumbnail_url
-        thumbs = (self.get_content() or {}).get("thumbnail") or []
-        return thumbs[0].get("id") if thumbs and isinstance(thumbs[0], dict) else None
+        return iiif.thumbnail_of(self.get_content())
 
     # ------------------------------------------------------------------ viewing
 

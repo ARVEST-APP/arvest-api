@@ -269,7 +269,7 @@ class DocumentPicker:
             self._status()
 
         tick.observe(on_tick, "value")
-        box = w.VBox([w.HTML(text), tick], layout=w.Layout(border="1px solid #ddd", padding="6px", border_radius="6px"))
+        box = w.VBox([w.HTML(text), tick], layout=w.Layout(border="1px solid #ddd", padding="6px"))
         self._w["boxes"][d.id] = (box, tick)
         return box
 

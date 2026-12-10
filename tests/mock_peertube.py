@@ -65,7 +65,11 @@ def make_server(port=9339):
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def do_HEAD(self):   # Arvest's server asks for an address's type first
+            self.do_GET()
 
         def do_GET(self):
             p = self.path.split("?")[0]

@@ -288,10 +288,10 @@ class Arvest:
         if doc is None:
             return None
         doc.update_id(doc.get_full_url())
-        thumbs = content.get("thumbnail") or []
-        if thumbs and isinstance(thumbs[0], dict) and not doc.thumbnail_url:
-            doc.thumbnail_url = thumbs[0].get("id")
-            doc.update(thumbnail_url=doc.thumbnail_url)
+        thumb = iiif.thumbnail_of(content)
+        if thumb and not doc.thumbnail_url:
+            doc.thumbnail_url = thumb
+            doc.update(thumbnail_url=thumb)
         return self._finish(doc, name, description, folder, data, mark)
 
     def link_document(self, url: str, title: str = None, folder: str = None, data: dict = None, mark: dict = None) -> Manifest:

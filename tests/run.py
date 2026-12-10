@@ -128,6 +128,11 @@ def main():
             made_media += [m for m in ar.get_medias() if m.get_full_url() == watch]
             m = made_media[-1] if made_media else None
             check(m is not None and m.is_video and m.platform == "peertube", "its media is a video on PeerTube")
+            vcopy = vdoc.copy(title="Répétition (copy)", folder="Checks/Videos")
+            if vcopy:
+                made_docs.append(vcopy)
+            check(vcopy is not None and vcopy.kind == "video" and vcopy.get_thumbnail_url() == vdoc.get_thumbnail_url(),
+                  "copy() of a document Arvest made (its thumbnail is one object, not a list)")
 
         # -- what cannot be downloaded says why --------------------------------------------
         for url, words, what in [
