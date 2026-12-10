@@ -9,7 +9,7 @@ and small interfaces for notebooks (arvestapi.widgets).
 
 setup(
     name="arvestapi",
-    version="0.2.0",
+    version="0.2.1",
     description="A Python package for Arvest: documents, media, projects, and notebook widgets",
     long_description=long_description,
     long_description_content_type="text/markdown",

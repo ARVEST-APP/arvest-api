@@ -249,10 +249,14 @@ def add_annotations(manifest, annotations, page=0):
     canvas = pages(manifest)[page]
     if _is_v2(manifest):
         raise ValueError("This is a IIIF 2 manifest: open it in Arvest's document editor and save it as your own copy first.")
-    lists = canvas.setdefault("annotations", [])
-    if not lists:
-        lists.append({"id": f"{canvas['id']}/annotations/1", "type": "AnnotationPage", "items": []})
-    items = lists[0].setdefault("items", [])
+    if not isinstance(canvas.get("annotations"), list):   # missing, or null as Arvest's own manifests may write it
+        canvas["annotations"] = []
+    lists = canvas["annotations"]
+    if not lists or not isinstance(lists[0], dict):
+        lists.insert(0, {"id": f"{canvas['id']}/annotations/1", "type": "AnnotationPage", "items": []})
+    if not isinstance(lists[0].get("items"), list):
+        lists[0]["items"] = []
+    items = lists[0]["items"]
     for a in annotations:
         a = json.loads(json.dumps(a))
         if isinstance(a.get("target"), dict):

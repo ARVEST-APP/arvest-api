@@ -14,7 +14,7 @@ A Python package for Arvest (https://arvest.app): your account, documents, media
 - `arvestapi.peertube`: a PeerTube account (upload videos with its login).
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 from .arvest import Arvest
 from .media import Media

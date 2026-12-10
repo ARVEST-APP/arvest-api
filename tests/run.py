@@ -134,6 +134,17 @@ def main():
             check(vcopy is not None and vcopy.kind == "video" and vcopy.get_thumbnail_url() == vdoc.get_thumbnail_url(),
                   "copy() of a document Arvest made (its thumbnail is one object, not a list)")
 
+        # -- a manifest with "annotations": null and "items": null (as Arvest may write them) --------
+        nul = iiif.new_manifest("Nulls", watch, {"type": "Video", "format": "video/mp4", "width": 640, "height": 480, "duration": 4})
+        iiif.pages(nul)[0]["annotations"] = None
+        iiif.add_annotations(nul, [iiif.annotation("x", canvas=0, t=1)])
+        page = iiif.pages(nul)[0]
+        check(len(iiif.annotations_of(nul)) == 1 and page["annotations"][0]["items"][0]["target"]["source"] == page["id"],
+              "add_annotations on a page whose annotations are null")
+        iiif.pages(nul)[0]["annotations"] = [{"id": "p", "type": "AnnotationPage", "items": None}]
+        iiif.add_annotations(nul, [iiif.annotation("y", canvas=0, t=2)])
+        check(len(iiif.annotations_of(nul)) == 1, "… and on an annotation page whose items are null")
+
         # -- what cannot be downloaded says why --------------------------------------------
         for url, words, what in [
             (f"{pt.origin}/w/private1", "private", "a private PeerTube video"),
