@@ -80,7 +80,7 @@ def main():
         import numpy as np
         img = os.path.join(tmp, "Clé de sol.jpg")
         cv2.imwrite(img, np.full((300, 400, 3), (30, 120, 200), np.uint8))
-        doc = ar.add_document(img, title="Clé de sol, 1904", folder="Checks/Images", data={"year": 1904})
+        doc = ar.add_document(img, title="Clé de sol, 1904", folder="Checks/Images", data={"year": 1904}, mark={"made_by": "checks"})
         if doc:
             made_docs.append(doc)
         if check(doc is not None, "add_document: an image file becomes a document"):
@@ -92,7 +92,10 @@ def main():
             check(doc.view_url().startswith("http://localhost:3000/view/"), "view_url: the page that shows it alone", doc.view_url())
             path = doc.download_media(folder=tmp)
             check(cv2.imread(path) is not None, "download_media: its image file")
-            made_media += [m for m in ar.get_medias() if m.get_full_url() == doc.media_url()]
+            marked = ar.marked("made_by", "checks")
+            check([d.id for d in marked["documents"]] == [doc.id] and len(marked["media"]) == 1 and marked["media"][0].get_full_url() == doc.media_url(),
+                  "mark: the document and its media are found again from the lists")
+            made_media += marked["media"]
 
         # -- a PeerTube video, as Arvest makes it when a video is uploaded -------------------
         watch = f"{pt.origin}/w/vid480"

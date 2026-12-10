@@ -145,12 +145,12 @@ class Manifest(ArvestItem):
         iiif.add_annotations(content, list(annotations), page)
         return self.update_content(content) if save else content
 
-    def copy(self, title: str = None, content: dict = None, folder: str = None):
+    def copy(self, title: str = None, content: dict = None, folder: str = None, data: dict = None, mark: dict = None):
         """A new document of your own with its manifest (or `content`), "… (copy)" by default."""
         content = _copy.deepcopy(content if content is not None else self.get_content())
         if content is None:
             return None
-        made = self._arvest_instance.upload_document(content, title=title or f"{self.title} (copy)", folder=folder)
+        made = self._arvest_instance.upload_document(content, title=title or f"{self.title} (copy)", folder=folder, data=data, mark=mark)
         if made is not None and self.thumbnail_url and not made.thumbnail_url:
             made.update_thumbnail_url(self.thumbnail_url)
         return made

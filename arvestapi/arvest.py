@@ -203,7 +203,7 @@ class Arvest:
             new = named or new
         return max(new, key=lambda d: d.id)
 
-    def _finish(self, doc, title=None, description=None, folder=None, data=None):
+    def _finish(self, doc, title=None, description=None, folder=None, data=None, mark=None):
         if doc is None:
             return None
         fields = {}
@@ -216,21 +216,27 @@ class Arvest:
             meta["folder"] = "/".join(p for p in folder.split("/") if p)
         if data:
             meta["dimensions"] = {**meta.get("dimensions", {}), **data}
-        if folder or data:
+        if mark:
+            meta.update(mark)
+        if folder or data or mark:
             fields["metadata"] = meta
         if fields:
             doc.update(**fields)
         return doc
 
-    def add_document(self, path: str, title: str = None, description: str = None, folder: str = None, data: dict = None) -> Manifest:
+    def add_document(self, path: str, title: str = None, description: str = None, folder: str = None, data: dict = None,
+                     mark: dict = None) -> Manifest:
         """
         Adds a document as Arvest's upload does: a file of this computer (image, video, sound) or
         an address (an image, a PeerTube or YouTube video) becomes a media, and a document is
-        made to show it. Returns the document (a Manifest), in `folder` when given.
+        made to show it. Returns the document (a Manifest), in `folder` when given. `data`: its
+        Data values; `mark`: keys of your own kept in its metadata, and its media's (see marked()).
         """
         media = self.add_media(path=path)
         if media is None:
             return None
+        if mark:
+            media.update(metadata={**media._meta, **mark})
         name = title or (os.path.basename(path) if os.path.isfile(path) else path.rstrip("/").split("/")[-1])
         name = clip(name, "title")
         kind = "Video" if media.is_video else "Image"
@@ -246,9 +252,10 @@ class Arvest:
         doc = self._made(before, name)
         if doc is not None and thumb and not doc.thumbnail_url:
             doc.update(thumbnail_url=thumb)   # Arvest's creation drops the thumbnail it is given
-        return self._finish(doc, None, description, folder, data)
+        return self._finish(doc, None, description, folder, data, mark)
 
-    def upload_document(self, manifest, title: str = None, description: str = None, folder: str = None, data: dict = None) -> Manifest:
+    def upload_document(self, manifest, title: str = None, description: str = None, folder: str = None, data: dict = None,
+                        mark: dict = None) -> Manifest:
         """
         Adds a IIIF manifest you made (a dict, or the path of its JSON file) as a document: Arvest
         keeps it and gives it its own address (its ids are rewritten to it). Returns the document.
@@ -281,9 +288,9 @@ class Arvest:
         if thumbs and isinstance(thumbs[0], dict) and not doc.thumbnail_url:
             doc.thumbnail_url = thumbs[0].get("id")
             doc.update(thumbnail_url=doc.thumbnail_url)
-        return self._finish(doc, name, description, folder, data)
+        return self._finish(doc, name, description, folder, data, mark)
 
-    def link_document(self, url: str, title: str = None, folder: str = None, data: dict = None) -> Manifest:
+    def link_document(self, url: str, title: str = None, folder: str = None, data: dict = None, mark: dict = None) -> Manifest:
         """
         Adds a IIIF manifest published elsewhere (a library's, a museum's) by its address: it stays
         where it is, and opens in Arvest. Its title is the manifest's label unless you give one.
@@ -301,7 +308,12 @@ class Arvest:
                          json={"url": url, "path": url, "idCreator": self.profile.id, "title": name, "rights": "admin"})
         if answer(r, f"link {url}") is None:
             return None
-        return self._finish(self._made(before, name), None, None, folder, data)
+        return self._finish(self._made(before, name), None, None, folder, data, mark)
+
+    def marked(self, key: str, value) -> dict:
+        """What carries `key: value` in its metadata (see `mark`): `{"documents": [...], "media": [...]}`, read from the lists."""
+        return {"documents": [d for d in self.get_documents() or [] if d._meta.get(key) == value],
+                "media": [m for m in self.get_medias() or [] if m._meta.get(key) == value]}
 
     def add_manifest(self, **kwargs) -> Manifest:
         """
