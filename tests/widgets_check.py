@@ -75,6 +75,13 @@ one._w["boxes"][2][1].value = True
 one._w["boxes"][3][1].value = True
 check([d.id for d in one.documents] == [3] and not one._w["boxes"][2][1].value, "choosing one: a new tick replaces the last")
 
+two = P.DocumentPicker(docs, kind=["video", "audio"])
+two._kinds = picker._kinds
+two.widget()
+check(two._w["kind"].value == "video,audio" and len(two._w["grid"].children) == 3, "two kinds asked: a button of their own, chosen")
+two._w["kind"].value = ""
+check(len(two._w["grid"].children) == 5, "… and All shows every document again")
+
 many = P.DocumentPicker([doc(100 + i, f"Doc {i}", "", "image")[0] for i in range(60)])
 many.widget()
 check(len(many._w["grid"].children) == 48 and many._w["more"].layout.display == "flex", "a long list shows 48, then Show more")

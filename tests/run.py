@@ -157,6 +157,15 @@ def main():
                 check(False, f"{what} is refused")
             except sources.NotDownloadable as e:
                 check(words in str(e), f"{what}: refused, saying why", str(e))
+        a_ = sources.download(f"{pt.origin}/one/default.jpg", folder=tmp)
+        b_ = sources.download(f"{pt.origin}/two/default.jpg", folder=tmp)
+        check(a_ != b_ and os.path.exists(a_) and os.path.exists(b_), "two addresses ending alike (IIIF default.jpg) are two files")
+        for bad, what in [("http://127.0.0.1:1/x.jpg", "an unreachable address"), ("not an address", "something that is not an address")]:
+            try:
+                sources.download(bad, folder=tmp)
+                check(False, f"{what}: NotDownloadable")
+            except sources.NotDownloadable:
+                check(True, f"{what}: NotDownloadable (a loop can skip it)")
         sound = sources.peertube_file(f"{pt.origin}/w/sound1")
         check(sound["audio_only"] and sound["name"].endswith("-audio.m4a"), "a sound on PeerTube: its audio file")
         try:

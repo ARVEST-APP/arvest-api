@@ -64,6 +64,9 @@ class Manifest(ArvestItem):
         if answer(r, f"save the document {self.title!r}") is None:
             return None
         self._content = content
+        known = getattr(self._arvest_instance, "_kinds", None)
+        if known is not None:
+            known.pop(self.id, None)   # what it shows may have changed
         if kwargs.get("update_id", False):
             self.update_id(self.get_full_url())
         return self
@@ -112,8 +115,14 @@ class Manifest(ArvestItem):
 
     @property
     def kind(self) -> str:
-        """"image", "video", "audio", "text", "pdf", "mixed" or "other" (reads the manifest once)."""
-        return iiif.kind_of(self.get_content() or {})
+        """"image", "video", "audio", "text", "pdf", "mixed" or "other" (reads the manifest once per connection)."""
+        known = getattr(self._arvest_instance, "_kinds", None)
+        if self._content is None and known is not None and self.id in known:
+            return known[self.id]
+        k = iiif.kind_of(self.get_content() or {})
+        if known is not None and self._content is not None:
+            known[self.id] = k
+        return k
 
     def media_url(self, page: int = 0) -> str:
         """The address of what a page shows (for a video uploaded with Arvest: its PeerTube page)."""

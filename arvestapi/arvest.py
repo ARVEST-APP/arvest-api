@@ -36,6 +36,7 @@ class Arvest:
         self._arvest_prefix = self._servers["api"]
         self.access_token = kwargs.get("access_token", None)
         self._auth_header = None
+        self._kinds = {}   # document id -> kind, once read (see kinds())
 
         if self.access_token is None:
             self.access_token = self._get_access_token()
@@ -129,8 +130,29 @@ class Arvest:
             docs = [d for d in docs if d.folder == f or d.folder.startswith(f + "/")]
         if kind:
             kinds = {kind} if isinstance(kind, str) else set(kind)
-            docs = [d for d in docs if d.kind in kinds]
+            known = self.kinds(docs)
+            docs = [d for d in docs if known.get(d.id) in kinds]
         return docs
+
+    def kinds(self, docs, workers: int = 8, progress=None) -> dict:
+        """
+        The kind of each document (`{id: "image" | "video" | …}`): each manifest is read once per
+        connection, several at a time. `progress(n_done, n_total)` is called as they come.
+        """
+        from concurrent.futures import ThreadPoolExecutor
+        todo = [d for d in docs if d.id not in self._kinds]
+        if todo:
+            def read(d):
+                try:
+                    return d.id, iiif.kind_of(d.get_content() or {})
+                except Exception:
+                    return d.id, "other"
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for n, (doc_id, k) in enumerate(pool.map(read, todo), 1):
+                    self._kinds[doc_id] = k
+                    if progress:
+                        progress(n, len(todo))
+        return {d.id: self._kinds.get(d.id, "other") for d in docs}
 
     #: Arvest calls them documents.
     get_documents = get_manifests
@@ -213,7 +235,7 @@ class Arvest:
             fields["description"] = description
         meta = doc._meta
         if folder:
-            meta["folder"] = "/".join(p for p in folder.split("/") if p)
+            meta["folder"] = "/".join(p.strip() for p in folder.split("/") if p.strip())   # as set_folder writes it
         if data:
             meta["dimensions"] = {**meta.get("dimensions", {}), **data}
         if mark:

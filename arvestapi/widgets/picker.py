@@ -80,8 +80,9 @@ class DocumentPicker:
 
     page_size = 48
 
-    def __init__(self, documents, multiple=True, kind=None, folder=None, what="documents", chosen=None):
+    def __init__(self, documents, multiple=True, kind=None, folder=None, what="documents", chosen=None, arvest=None):
         self.all = list(documents)
+        self._arvest = arvest or next((d._arvest_instance for d in self.all if getattr(d, "_arvest_instance", None)), None)
         self.multiple = multiple
         self.what = what
         self._chosen = [d for d in (chosen or []) if d in self.all]
@@ -169,8 +170,12 @@ class DocumentPicker:
         folder = w.Dropdown(options=[(f"All folders ({len(self.all)})", "")] + [(f"{'  ' * f.count('/')}{f.split('/')[-1]} ({counts[f]})", f) for f in self.folders()],
                             value=self._folder if self._folder in counts else "", description="Folder", layout=w.Layout(width="320px"))
         kinds = [("All", "")] + [(KIND_NAMES[k], k) for k in ("image", "video", "audio", "text", "pdf")]
-        kind = w.ToggleButtons(options=kinds, value=self._kind if isinstance(self._kind, str) and self._kind in KIND_NAMES else "",
-                               style={"button_width": "70px"}, tooltips=["All kinds"] + [f"Only {n.lower()}" for n, _ in kinds[1:]])
+        start = self._kind if isinstance(self._kind, str) and self._kind in KIND_NAMES else ""
+        if self._kind and not isinstance(self._kind, str):   # several kinds asked for: a button of their own
+            start = ",".join(self._kind)
+            kinds.insert(1, (" & ".join(KIND_NAMES.get(k, k) for k in self._kind), start))
+        kind = w.ToggleButtons(options=kinds, value=start, style={"button_width": "auto"},
+                               tooltips=["All kinds"] + [f"Only {n.lower()}" for n, _ in kinds[1:]])
         query = w.Text(placeholder="Words of a title or folder", description="Find", continuous_update=True, layout=w.Layout(width="320px"))
         status = w.HTML()
         progress = w.IntProgress(min=0, max=1, layout=w.Layout(width="320px", display="none"), description="Reading")
@@ -186,7 +191,8 @@ class DocumentPicker:
             self._render()
 
         def on_kind(change):
-            self._kind, self._shown = change["new"] or None, self.page_size
+            new = change["new"]
+            self._kind, self._shown = (new.split(",") if "," in new else new or None), self.page_size
             self._read_kinds()
             self._render()
 
@@ -233,10 +239,13 @@ class DocumentPicker:
         bar = self._w["progress"] if self._w else None
         if bar is not None:
             bar.max, bar.value, bar.layout.display = len(todo), 0, "flex"
-        for d in todo:
-            self.kind_of(d)
-            if bar is not None:
-                bar.value += 1
+        if self._arvest is not None and hasattr(self._arvest, "kinds"):   # several at a time, kept by the connection
+            self._kinds.update(self._arvest.kinds(todo, progress=(lambda n, total: setattr(bar, "value", n)) if bar is not None else None))
+        else:
+            for d in todo:
+                self.kind_of(d)
+                if bar is not None:
+                    bar.value += 1
         if bar is not None:
             bar.layout.display = "none"
 
@@ -302,6 +311,8 @@ def pick_documents(ar_or_documents, kind=None, folder=None, multiple=True, what=
     docs = ar_or_documents.get_documents() if hasattr(ar_or_documents, "get_documents") else list(ar_or_documents)
     picker = DocumentPicker(docs or [], multiple=multiple, kind=kind, folder=folder, what=what)
     if _widgets() is None:
+        if kind:
+            picker._read_kinds()
         shown = picker.visible()
         picker._chosen = choose(shown, label=_label, what=what, multiple=multiple)
     return picker

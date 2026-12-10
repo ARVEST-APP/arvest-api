@@ -12,7 +12,10 @@ downloading its videos: `file_url()` says so instead.
 import os
 import re
 import time
+import hashlib
 from urllib.parse import urlparse, quote
+
+import requests
 
 from .connection import session, TIMEOUT
 
@@ -66,7 +69,10 @@ def peertube_video(url, token=None):
         raise NotDownloadable(f"{url}: not the address of a PeerTube video.")
     origin = f"{urlparse(url).scheme}://{urlparse(url).netloc}"
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    r = session.get(f"{origin}/api/v1/videos/{quote(vid)}", headers=headers, timeout=TIMEOUT)
+    try:
+        r = session.get(f"{origin}/api/v1/videos/{quote(vid)}", headers=headers, timeout=TIMEOUT)
+    except requests.RequestException as e:
+        raise NotDownloadable(f"{url}: PeerTube could not be reached ({type(e).__name__}).") from e
     if r.status_code in (401, 403):
         raise NotDownloadable(f"{url}: this PeerTube video is private. Make it unlisted on PeerTube, "
                               "or give a PeerTube token (arvestapi.peertube.Peertube).")
@@ -134,8 +140,12 @@ def file_url(url, max_height=720, token=None):
 
 
 def _safe_name(url):
-    name = urlparse(url).path.rstrip("/").split("/")[-1]
-    return re.sub(r"[^\w.-]", "_", name) or "file"
+    """A file name for an address, unique to it: many addresses end alike (IIIF images in
+    default.jpg, Arvest's thumbnails in thumbnail.webp), so a short hash of the address is added."""
+    stem, ext = os.path.splitext(urlparse(url).path.rstrip("/").split("/")[-1])
+    stem = re.sub(r"[^\w.-]", "_", stem)[:60] or "file"
+    ext = re.sub(r"[^\w.]", "", ext)[:6]
+    return f"{stem}-{hashlib.sha1(url.encode('utf-8')).hexdigest()[:8]}{ext}"
 
 
 def download(url, folder="_downloads", name=None, max_height=720, token=None, pause=0.0):
@@ -148,6 +158,8 @@ def download(url, folder="_downloads", name=None, max_height=720, token=None, pa
     if any(host in (url or "") for host in NO_ROBOTS):
         raise NotDownloadable(f"{url}: this site asks programs not to download from it. Save the file by hand and upload it.")
     kind = platform(url)
+    if kind is None:
+        raise NotDownloadable(f"{url!r} is not a web address.")
     if kind == "youtube":
         file_url(url)  # raises with the reason
     if kind == "peertube":
@@ -160,15 +172,18 @@ def download(url, folder="_downloads", name=None, max_height=720, token=None, pa
     if os.path.exists(path) and os.path.getsize(path) > 0:
         return path
     partial = path + ".part"
-    with session.get(target, stream=True, timeout=TIMEOUT) as r:
-        if r.status_code != 200:
-            raise NotDownloadable(f"{target}: the server answered {r.status_code}.")
-        if r.headers.get("Content-Type", "").startswith("text/html"):
-            raise NotDownloadable(f"{url}: this address is a web page, not a file. For a video on a platform, "
-                                  "use the address of its PeerTube page or upload the file to Arvest.")
-        with open(partial, "wb") as f:
-            for chunk in r.iter_content(1 << 16):
-                f.write(chunk)
+    try:
+        with session.get(target, stream=True, timeout=TIMEOUT) as r:
+            if r.status_code != 200:
+                raise NotDownloadable(f"{target}: the server answered {r.status_code}.")
+            if r.headers.get("Content-Type", "").startswith("text/html"):
+                raise NotDownloadable(f"{url}: this address is a web page, not a file. For a video on a platform, "
+                                      "use the address of its PeerTube page or upload the file to Arvest.")
+            with open(partial, "wb") as f:
+                for chunk in r.iter_content(1 << 16):
+                    f.write(chunk)
+    except requests.RequestException as e:   # unreachable, cut off: one bad address does not stop a loop
+        raise NotDownloadable(f"{target}: could not be downloaded ({type(e).__name__}).") from e
     os.replace(partial, path)
     if pause:
         time.sleep(pause)
