@@ -230,6 +230,8 @@ def main():
 
         # -- a project with the documents, as the editor saves them ----------------------------
         docs = [d for d in made_docs if d is not None][:3]
+        if docs:
+            ar._kinds[docs[0].id] = "audio"   # as kinds() would say of a sound document
         project = ar.create_project(title="Checks project", documents=docs, note="<h2>Made by the checks</h2>", metadata={"made_by": "checks"})
         if project:
             made_projects.append(project)
@@ -237,6 +239,9 @@ def main():
             again = ar.get_project(project.id)
             check(again.is_current and again.documents() == [d.get_full_url() for d in docs], "it holds the documents, in today's format")
             check(again.user_workspace.get("project_id") == project.id, "its content knows its id (as the editor saves it)")
+            placed = [i for i in again.workspaces()[0]["items"] if i["item_type"] == "iiif_manifest"]
+            check(all(i["embed_controller"] for i in placed), "its documents show their player's controls")
+            check(placed[0].get("sound_view") == "both" and all("sound_view" not in i for i in placed[1:]), "a sound shows its waveform and spectrogram, nothing else does")
             check([p.id for p in ar.marked("made_by", "checks")["projects"]] == [project.id], "a marked project is found again (marked())")
             again.update_title("Checks project, renamed")
             check(ar.get_project(project.id).title == "Checks project, renamed", "update_title on a project")

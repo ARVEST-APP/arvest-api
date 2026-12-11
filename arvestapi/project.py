@@ -27,11 +27,18 @@ def new_workspace(name="Main workspace", date=None):
             "items": [], "edges": [], "annotations": [], "groups": [], "drawings": []}
 
 
-def document_item(x, y, w, h, manifest_url):
-    """A document placed on a workspace (the editor fits it in its box when it opens)."""
-    return {"uuid": str(uuid.uuid4()), "x": round(x), "y": round(y), "z": 0, "width": round(w), "height": round(h),
+def document_item(x, y, w, h, manifest_url, controls=True, sound_view=None):
+    """
+    A document placed on a workspace (the editor fits it in its box when it opens), its player's
+    controls shown (`controls=False`: folded). `sound_view`: how a sound shows ("waveform",
+    "spectrogram" or "both"; None: as the document itself says).
+    """
+    item = {"uuid": str(uuid.uuid4()), "x": round(x), "y": round(y), "z": 0, "width": round(w), "height": round(h),
             "rotation": 0, "selected": False, "item_type": "iiif_manifest", "manifest_url": manifest_url,
-            "current_canvas": 0, "embed_controller": False, "adapt_on_resize": True, "translate_on_init": False}
+            "current_canvas": 0, "embed_controller": bool(controls), "adapt_on_resize": True, "translate_on_init": False}
+    if sound_view:
+        item["sound_view"] = sound_view
+    return item
 
 
 def note_item(x, y, html, width=600, font_size=20):

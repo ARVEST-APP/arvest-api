@@ -385,8 +385,10 @@ class Arvest:
             size, gap = kwargs.get("size", 600), 80
             if kwargs.get("note"):
                 ws["items"].append(note_item(0, -260, kwargs["note"]))
-            for n, d in enumerate(docs):
-                ws["items"].append(document_item((n % columns) * (size + gap), (n // columns) * (size + gap), size, size, d.get_full_url()))
+            kinds = self.kinds(docs) if docs else {}
+            for n, d in enumerate(docs):   # a sound shows its waveform and spectrogram
+                ws["items"].append(document_item((n % columns) * (size + gap), (n // columns) * (size + gap), size, size, d.get_full_url(),
+                                                 sound_view="both" if kinds.get(d.id) == "audio" else None))
             workspace = {"name": title, "description": kwargs.get("description") or "", "authors": [], "thumbnail_url": None,
                          "workspaces": [ws], "current_workspace": 0, "documents": None}
         r = session.post(f"{self._arvest_prefix}/link-group-project/project", headers=self._auth_header, timeout=TIMEOUT,
